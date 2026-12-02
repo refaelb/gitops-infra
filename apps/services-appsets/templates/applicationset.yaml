@@ -1,10 +1,13 @@
-{{- range $system, $s := .Values.systems }}
-{{- range $platform := $s.platforms }}
+{{- /* one ApplicationSet per tier (nonprod, prod); platform and system come from the path */}}
+{{- range $tier, $tierEnvs := .Values.tiers }}
+{{- $tenvs := list }}
+{{- range $tierEnvs }}{{- if has . $.Values.instance.environments }}{{- $tenvs = append $tenvs . }}{{- end }}{{- end }}
+{{- if $tenvs }}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
 metadata:
-  name: {{ $platform }}-{{ $system }}
+  name: {{ $tier }}
   namespace: argocd
   annotations:
     # removing it from the chart never deletes it (or, through it, Applications)
@@ -26,35 +29,33 @@ spec:
   generators:
     - matrix:
         generators:
-          # every service of this system: services/<platform>/<system>/<service>/base/app.yaml
+          # every service of every system and platform: services/<platform>/<system>/<service>/base/app.yaml
           - git:
               repoURL: {{ $.Values.servicesRepoURL }}
               revision: {{ $.Values.valuesRevision }}
               files:
-                - path: services/{{ $platform }}/{{ $system }}/*/base/app.yaml
-          # every cluster labelled platform={{ $platform }} whose env label is in the service's
+                - path: services/*/*/*/base/app.yaml
+          # every cluster labelled with the service's platform whose env label is in the service's
           # app.yaml environments (environments it doesn't list become "none", which no cluster has)
           - clusters:
               selector:
                 matchLabels:
-                  platform: {{ $platform }}
+                  platform: {{`'{{ index .path.segments 1 }}'`}}
                 matchExpressions:
                   - key: env
                     operator: In
                     values:
-                      {{- range $env, $_ := $.Values.environments }}
-                      {{- if has $env $.Values.instance.environments }}
+                      {{- range $env := $tenvs }}
                       - {{`'{{ if has "`}}{{ $env }}{{`" (dig "environments" (list) .) }}`}}{{ $env }}{{`{{ else }}none{{ end }}'`}}
-                      {{- end }}
                       {{- end }}
   template:
     metadata:
       # segments: 0=services 1=<platform> 2=<system> 3=<service>
-      # the Application is named after the service only (names are unique per Argo CD instance,
-      # so a service deployed to two clusters of one instance needs a different scheme)
-      name: {{`'{{ index .path.segments 3 | lower }}'`}}
+      # the Application is named <service>-<env> (unique while a service has one cluster per environment)
+      name: {{`'{{ index .path.segments 3 | lower }}-{{ index .metadata.labels "env" }}'`}}
       labels:
-        platform: {{ $platform }}
+        platform: {{`'{{ index .path.segments 1 }}'`}}
+        tier: {{ $tier }}
         system: {{`'{{ index .path.segments 2 }}'`}}
         service: {{`'{{ index .path.segments 3 | lower }}'`}}
         env: {{`'{{ index .metadata.labels "env" }}'`}}
@@ -112,11 +113,11 @@ spec:
           helm:
             # stable release name: set releaseName in app.yaml to keep an existing one
             releaseName: '{{`{{ dig "releaseName" (index .path.segments 3 | lower) . }}`}}'
-            # optional: global-<instance>.yaml and <cluster>.yaml; CI requires the other two
+            # optional: global-<tier>.yaml and <cluster>.yaml; CI requires the other two
             ignoreMissingValueFiles: true
             valueFiles:
-              # every service of this system on this platform, on this Argo CD instance
-              - '$values/services/{{ $platform }}/{{ $system }}/global-{{ $.Values.instance.name }}.yaml'
+              # every service of this system on this platform, for this tier
+              - '$values/services/{{`{{ index .path.segments 1 }}`}}/{{`{{ index .path.segments 2 }}`}}/global-{{ $tier }}.yaml'
               - '$values/{{`{{ .path.path }}`}}/values.yaml'
               - '$values/{{`{{ $svc }}`}}/environments/{{`{{ $env }}`}}/values.yaml'
               - '$values/{{`{{ $svc }}`}}/environments/{{`{{ $env }}`}}/{{`{{ .name }}`}}.yaml'

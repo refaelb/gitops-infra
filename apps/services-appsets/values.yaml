@@ -85,6 +85,11 @@ environments:
     requirePin: true
     autoSync: true
 
+# Tiers: one ApplicationSet each. An instance only renders the tiers whose environments it manages.
+tiers:
+  nonprod: [dev, qa, staging]
+  prod: [production]
+
 # Per-cluster overrides of revision/autoSync, by cluster name.
 clusterOverrides: {}
 #  cloud-production-b:
