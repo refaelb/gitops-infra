@@ -53,8 +53,8 @@ spec:
   template:
     metadata:
       # segments: 0=services 1=<platform> 2=<system> 3=<service>
-      # the Application is named <service>-<env> (unique while a service has one cluster per environment)
-      name: {{`'{{ index .path.segments 3 | lower }}-{{ index .metadata.labels "env" }}'`}}
+      # the Application is named <platform>-<system>-<service>-<env> (unique while a service has one cluster per environment)
+      name: {{ $platform }}-{{ $system }}-{{`{{ index .path.segments 3 | lower }}-{{ index .metadata.labels "env" }}`}}
       labels:
         platform: {{ $platform }}
         tier: {{ $tier }}
