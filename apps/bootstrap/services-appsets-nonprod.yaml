@@ -1,0 +1,49 @@
+# Bootstrap for the nonprod Argo CD instance. Apply once with
+#   kubectl --context <prod-argocd-cluster> apply -f apps/bootstrap/services-appsets-nonprod.yaml
+# (or include this file in that instance's root App-of-Apps). From then on Argo CD
+# manages the chart: AppProjects, ApplicationSets and the custom-appsets Application.
+---
+# Narrow project for the bootstrap Application only: it may create Argo CD objects in
+# the argocd namespace and nothing else.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: bootstrap
+  namespace: argocd
+spec:
+  description: Installs services-appsets on this Argo CD instance
+  sourceRepos:
+    - https://github.com/refaelb/gitops-infra.git
+  destinations:
+    - name: in-cluster
+      namespace: argocd
+  namespaceResourceWhitelist:
+    - { group: argoproj.io, kind: AppProject }
+    - { group: argoproj.io, kind: ApplicationSet }
+    - { group: argoproj.io, kind: Application }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: services-appsets
+  namespace: argocd
+spec:
+  project: bootstrap
+  destination:
+    name: in-cluster
+    namespace: argocd
+  source:
+    repoURL: https://github.com/refaelb/gitops-infra.git
+    targetRevision: HEAD
+    path: apps/services-appsets
+    helm:
+      releaseName: services-appsets
+      valueFiles:
+        - values.yaml
+        - systems.yaml
+        - teams.yaml
+        - values-nonprod.yaml
+  syncPolicy:
+    automated:
+      prune: true      # AppProjects and ApplicationSets carry Prune=false,Delete=false: never pruned
+      selfHeal: true

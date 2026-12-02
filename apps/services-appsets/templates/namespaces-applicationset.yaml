@@ -1,0 +1,129 @@
+{{- if .Values.systems }}
+---
+# Namespaces from systems.yaml, on every cluster of the system's platforms (in this instance's
+# environments). Replaces the per-cluster namespaces/<platform>/<cluster>/ tree: a new labelled
+# cluster gets its namespaces with no change in git.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: namespaces
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  syncPolicy:
+    preserveResourcesOnDeletion: {{ .Values.preserveResourcesOnDeletion }}
+    applicationsSync: {{ .Values.applicationsSync }}
+  # break-glass (docs/break-glass.md): this annotation survives regeneration, and while it is
+  # "true" on an Application, the ApplicationSet leaves that Application's syncPolicy alone,
+  # so on-call can turn auto-sync off without it being reverted.
+  preservedFields:
+    annotations: [{{ $.Values.breakGlassAnnotation }}]
+  ignoreApplicationDifferences:
+    - jqPathExpressions:
+        - 'select(.metadata.annotations["{{ $.Values.breakGlassAnnotation }}"] == "true") | .spec.syncPolicy'
+  generators:
+    - matrix:
+        generators:
+          - list:
+              elements:
+                {{- range $system, $s := .Values.systems }}
+                {{- range $ns, $n := $s.namespaces }}
+                - system: {{ $system }}
+                  namespace: {{ $ns }}
+                  platforms:
+                    {{- range $s.platforms }}
+                    - {{ . }}
+                    {{- end }}
+                  {{- if $n.revisions }}
+                  revisions:
+                    {{- range $k, $v := $n.revisions }}
+                    {{ $k }}: {{ $v | quote }}
+                    {{- end }}
+                  {{- else }}
+                  revisions: {}
+                  {{- end }}
+                {{- end }}
+                {{- end }}
+          - clusters:
+              selector:
+                matchExpressions:
+                  - key: platform
+                    operator: In
+                    values:
+                      {{- range $platform, $_ := .Values.platforms }}
+                      - {{`'{{ if has "`}}{{ $platform }}{{`" .platforms }}`}}{{ $platform }}{{`{{ else }}none{{ end }}'`}}
+                      {{- end }}
+                  - key: env
+                    operator: In
+                    values:
+                      {{- range .Values.instance.environments }}
+                      - {{ . }}
+                      {{- end }}
+  template:
+    metadata:
+      name: {{`'ns-{{ .namespace }}-{{ .name }}'`}}
+      labels:
+        layer: namespaces
+        system: {{`'{{ .system }}'`}}
+        namespace: {{`'{{ .namespace }}'`}}
+        platform: {{`'{{ index .metadata.labels "platform" }}'`}}
+        env: {{`'{{ index .metadata.labels "env" }}'`}}
+        cluster: {{`'{{ .name }}'`}}
+        argocd-instance: {{ .Values.instance.name }}
+    spec:
+      project: platform
+      destination:
+        name: {{`'{{ .name }}'`}}
+        namespace: {{`'{{ .namespace }}'`}}
+      syncPolicy:
+        syncOptions:
+          - PruneLast=true
+        retry:
+          limit: {{ $.Values.syncRetry.limit }}
+          refresh: {{ $.Values.syncRetry.refresh }}
+          backoff:
+            duration: {{ $.Values.syncRetry.backoff.duration }}
+            factor: {{ $.Values.syncRetry.backoff.factor }}
+            maxDuration: {{ $.Values.syncRetry.backoff.maxDuration }}
+  templatePatch: |
+    {{`{{- $env := index .metadata.labels "env" }}`}}
+    {{`{{- $platform := index .metadata.labels "platform" }}`}}
+    {{`{{- $dir := printf "`}}{{ .Values.namespaces.path }}{{`/%s/%s" .system .namespace }}`}}
+    {{`{{- $envs := dict`}}{{- range $n, $e := .Values.environments }}{{- if has $n $.Values.instance.environments }} "{{ $n }}" (dict "revision" "{{ $e.revision }}" "autoSync" "{{ $e.autoSync }}"){{- end }}{{- end }}{{` }}`}}
+    {{`{{- $overrides := dict`}}{{- range $c, $o := .Values.clusterOverrides }} "{{ $c }}" (dict{{- range $k, $v := $o }} "{{ $k }}" "{{ $v }}"{{- end }}){{- end }}{{` }}`}}
+    {{`{{- $r := merge (dict) (dig .name (dict) $overrides) (index $envs $env) }}`}}
+    {{`{{- $rev := dig "revisions" .name (dig "revisions" $env $r.revision .) . }}`}}
+    metadata:
+      annotations:
+        argocd.argoproj.io/manifest-generate-paths: '/{{`{{ $dir }}`}};/{{ .Values.gitChartsPath }}/{{ .Values.namespaces.chart }}'
+        gitops/revision: '{{`{{ $rev }}`}}'
+    spec:
+      sources:
+        - repoURL: {{ .Values.repoURL }}
+          targetRevision: '{{`{{ $rev }}`}}'
+          path: {{ .Values.gitChartsPath }}/{{ .Values.namespaces.chart }}
+          helm:
+            releaseName: '{{`{{ .namespace }}`}}'
+            ignoreMissingValueFiles: true       # every file is optional for namespaces
+            valueFiles:
+              - '$values/{{`{{ $dir }}`}}/values.yaml'
+              - '$values/{{`{{ $dir }}`}}/platforms/{{`{{ $platform }}`}}.yaml'
+              - '$values/{{`{{ $dir }}`}}/environments/{{`{{ $env }}`}}/values.yaml'
+              - '$values/{{`{{ $dir }}`}}/environments/{{`{{ $env }}`}}/{{`{{ .name }}`}}.yaml'
+            # always set by the generator; adapt the keys to your namespace chart
+            valuesObject:
+              name: '{{`{{ .namespace }}`}}'
+              system: '{{`{{ .system }}`}}'
+        - repoURL: {{ .Values.repoURL }}
+          targetRevision: '{{`{{ $rev }}`}}'
+          ref: values
+      {{`{{- if eq (toString $r.autoSync) "true" }}`}}
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+      {{`{{- end }}`}}
+{{- end }}

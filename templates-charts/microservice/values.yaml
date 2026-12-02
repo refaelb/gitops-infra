@@ -1,0 +1,12 @@
+replicaCount: 1
+image:
+  repository: nginx
+  tag: "1.27-alpine"
+service:
+  port: 80
+env: ""
+message: ""
+labels: {}              # from global-<tier>.yaml; placed on the Deployment, Pods and Service
+resources:
+  requests: { cpu: 10m, memory: 16Mi }
+  limits: { memory: 64Mi }

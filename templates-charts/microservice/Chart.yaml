@@ -1,0 +1,5 @@
+apiVersion: v2
+name: microservice
+description: Minimal nginx service used by the demo (serves a page that shows service, environment and platform)
+version: 0.1.0
+appVersion: "1.27"

@@ -1,0 +1,163 @@
+{{- range $layer, $l := .Values.layers }}
+{{- if $l.enabled }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: layer-{{ $layer }}
+  namespace: argocd
+  annotations:
+    # removing it from the chart never deletes it (or, through it, Applications)
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  syncPolicy:
+    preserveResourcesOnDeletion: {{ $.Values.preserveResourcesOnDeletion }}
+    applicationsSync: {{ $.Values.applicationsSync }}
+  # break-glass (docs/break-glass.md): this annotation survives regeneration, and while it is
+  # "true" on an Application, the ApplicationSet leaves that Application's syncPolicy alone,
+  # so on-call can turn auto-sync off without it being reverted.
+  preservedFields:
+    annotations: [{{ $.Values.breakGlassAnnotation }}]
+  ignoreApplicationDifferences:
+    - jqPathExpressions:
+        - 'select(.metadata.annotations["{{ $.Values.breakGlassAnnotation }}"] == "true") | .spec.syncPolicy'
+  generators:
+    - matrix:
+        generators:
+          # every item of this layer: {{ $l.path }}/<name>/app.yaml
+          - git:
+              repoURL: {{ $.Values.repoURL }}
+              revision: {{ $.Values.valuesRevision }}
+              files:
+                - path: {{ $l.path }}/*/app.yaml
+          # every cluster whose platform and env labels are in the item's app.yaml lists
+          # (entries it doesn't list become "none", which no cluster has)
+          - clusters:
+              selector:
+                matchExpressions:
+                  - key: platform
+                    operator: In
+                    values:
+                      {{- range $platform, $_ := $.Values.platforms }}
+                      - {{`'{{ if has "`}}{{ $platform }}{{`" (dig "platforms" (list) .) }}`}}{{ $platform }}{{`{{ else }}none{{ end }}'`}}
+                      {{- end }}
+                  - key: env
+                    operator: In
+                    values:
+                      {{- range $env, $_ := $.Values.environments }}
+                      {{- if has $env $.Values.instance.environments }}
+                      - {{`'{{ if has "`}}{{ $env }}{{`" (dig "environments" (list) .) }}`}}{{ $env }}{{`{{ else }}none{{ end }}'`}}
+                      {{- end }}
+                      {{- end }}
+  template:
+    metadata:
+      # segments: 0={{ $l.path }} 1=<name>
+      name: {{`'`}}{{ $l.namePrefix }}{{`-{{ index .path.segments 1 }}-{{ .name }}'`}}
+      labels:
+        layer: {{ $layer }}
+        item: {{`'{{ index .path.segments 1 }}'`}}
+        platform: {{`'{{ index .metadata.labels "platform" }}'`}}
+        env: {{`'{{ index .metadata.labels "env" }}'`}}
+        cluster: {{`'{{ .name }}'`}}
+        argocd-instance: {{ $.Values.instance.name }}
+    spec:
+      # fixed per layer: app.yaml can't pick a project
+      project: {{ $l.project }}
+      destination:
+        name: {{`'{{ .name }}'`}}
+        namespace: {{`'{{ dig "namespace" (index .path.segments 1) . }}'`}}
+      # sources, release name and namespace metadata are in templatePatch
+      syncPolicy:
+        syncOptions:
+          {{- range $l.syncOptions }}
+          - {{ . }}
+          {{- end }}
+        retry:
+          limit: {{ $.Values.syncRetry.limit }}
+          refresh: {{ $.Values.syncRetry.refresh }}
+          backoff:
+            duration: {{ $.Values.syncRetry.backoff.duration }}
+            factor: {{ $.Values.syncRetry.backoff.factor }}
+            maxDuration: {{ $.Values.syncRetry.backoff.maxDuration }}
+  templatePatch: |
+    {{`{{- $item := index .path.segments 1 }}`}}
+    {{`{{- $git := kindIs "string" .chart }}`}}
+    {{`{{- $platform := index .metadata.labels "platform" }}`}}
+    {{`{{- $env := index .metadata.labels "env" }}`}}
+    {{- /* rollout: environment defaults, then per-cluster overrides (keep in sync with applicationset.yaml) */}}
+    {{`{{- $envs := dict`}}{{- range $n, $e := $.Values.environments }}{{- if has $n $.Values.instance.environments }} "{{ $n }}" (dict "revision" "{{ $e.revision }}" "autoSync" "{{ $e.autoSync }}"){{- end }}{{- end }}{{` }}`}}
+    {{`{{- $overrides := dict`}}{{- range $c, $o := $.Values.clusterOverrides }} "{{ $c }}" (dict{{- range $k, $v := $o }} "{{ $k }}" "{{ $v }}"{{- end }}){{- end }}{{` }}`}}
+    {{`{{- $r := merge (dict) (dig .name (dict) $overrides) (index $envs $env) }}`}}
+    {{- /* promotion: app.yaml revisions.<cluster> > revisions.<env> > rollout default */}}
+    {{`{{- $rev := dig "revisions" .name (dig "revisions" $env $r.revision .) . }}`}}
+    metadata:
+      annotations:
+        gitops/revision: '{{`{{ $rev }}`}}'
+        {{`{{- if $git }}`}}
+        argocd.argoproj.io/manifest-generate-paths: '/{{`{{ .path.path }}`}};/{{ $.Values.gitChartsPath }}/{{`{{ .chart }}`}}'
+        {{`{{- else }}`}}
+        argocd.argoproj.io/manifest-generate-paths: '/{{`{{ .path.path }}`}}'
+        {{`{{- end }}`}}
+    spec:
+      sources:
+        {{`{{- if $git }}`}}
+        # in-repo chart: chart: <name>
+        - repoURL: {{ $.Values.repoURL }}
+          targetRevision: '{{`{{ $rev }}`}}'
+          path: '{{ $.Values.gitChartsPath }}/{{`{{ .chart }}`}}'
+        {{`{{- else }}`}}
+        # external chart: chart: {repo, name, version, versions.<env>?}
+        # repo: https://... (Helm repo) or host/path without oci:// (OCI, needs enableOCI repo secret)
+        - repoURL: '{{`{{ dig "repo" "`}}{{ $.Values.ociRepo }}{{`" .chart }}`}}'
+          chart: '{{`{{ .chart.name }}`}}'
+          targetRevision: '{{`{{ dig "versions" .name (dig "versions" $env .chart.version .chart) .chart }}`}}'
+        {{`{{- end }}`}}
+          helm:
+            # stable release name: resource names don't depend on the Application name
+            releaseName: '{{`{{ dig "releaseName" $item . }}`}}'
+            # CI checks every file here matches a real platform, environment or cluster
+            ignoreMissingValueFiles: true
+            valueFiles:
+              - '$values/{{`{{ .path.path }}`}}/values.yaml'
+              - '$values/{{`{{ .path.path }}`}}/platforms/{{`{{ $platform }}`}}.yaml'
+              - '$values/{{`{{ .path.path }}`}}/environments/{{`{{ $env }}`}}/values.yaml'
+              - '$values/{{`{{ .path.path }}`}}/environments/{{`{{ $env }}`}}/{{`{{ .name }}`}}.yaml'
+        - repoURL: {{ $.Values.repoURL }}
+          targetRevision: '{{`{{ $rev }}`}}'
+          ref: values
+        {{- if $l.allowCrds }}
+        {{`{{- if dig "crds" false . }}`}}
+        # crds/: CRDs managed outside the chart; applied before everything else in the sync
+        - repoURL: {{ $.Values.repoURL }}
+          targetRevision: '{{`{{ $rev }}`}}'
+          path: '{{`{{ .path.path }}`}}/crds'
+          directory:
+            recurse: true
+        {{`{{- end }}`}}
+        {{- end }}
+        {{`{{- if dig "manifests" false . }}`}}
+        # manifests/: extra resources (ClusterIssuer, ClusterSecretStore, NodePool, ...)
+        - repoURL: {{ $.Values.repoURL }}
+          targetRevision: '{{`{{ $rev }}`}}'
+          path: '{{`{{ .path.path }}`}}/manifests'
+          directory:
+            recurse: true
+        {{`{{- end }}`}}
+      {{`{{- $labels := dig "namespaceLabels" (dict) . }}`}}
+      {{`{{- $auto := eq (toString $r.autoSync) "true" }}`}}
+      {{`{{- if or $labels $auto }}`}}
+      syncPolicy:
+        {{`{{- if $labels }}`}}
+        managedNamespaceMetadata:
+          labels: {{`{{ toJson $labels }}`}}
+        {{`{{- end }}`}}
+        {{`{{- if $auto }}`}}
+        automated:
+          prune: true
+          selfHeal: true
+        {{`{{- end }}`}}
+      {{`{{- end }}`}}
+{{- end }}
+{{- end }}

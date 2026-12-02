@@ -1,0 +1,162 @@
+{{- $pp := .Values.projects.platform }}
+---
+# platform: infra, namespaces and anything else the platform team owns. Global admin access comes from
+# argocd-rbac-cm (role:platform-admin), not project roles.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+  annotations:
+    # removing it from the chart never deletes it; delete projects on purpose
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  description: {{ $pp.description | quote }}
+  {{- if $.Values.syncWindows }}
+  syncWindows:
+    {{- range $.Values.syncWindows }}
+    - kind: {{ .kind }}
+      schedule: {{ .schedule | quote }}
+      duration: {{ .duration }}
+      timeZone: {{ .timeZone }}
+      applications: ["*"]
+      manualSync: {{ .manualSync }}
+    {{- end }}
+  {{- end }}
+  sourceRepos:
+    {{- range $pp.sourceRepos }}
+    - {{ . | quote }}
+    {{- end }}
+  destinations:
+    - name: "*"
+      namespace: "*"
+      server: "*"
+  clusterResourceWhitelist:
+    - { group: "*", kind: "*" }
+
+{{- range $project, $c := .Values.projects.custom }}
+---
+# custom project (layers / custom ApplicationSets): listed namespaces on every cluster
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: {{ $project }}
+  namespace: argocd
+  annotations:
+    # removing it from the chart never deletes it; delete projects on purpose
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  description: {{ $c.description | quote }}
+  {{- if $.Values.syncWindows }}
+  syncWindows:
+    {{- range $.Values.syncWindows }}
+    - kind: {{ .kind }}
+      schedule: {{ .schedule | quote }}
+      duration: {{ .duration }}
+      timeZone: {{ .timeZone }}
+      applications: ["*"]
+      manualSync: {{ .manualSync }}
+    {{- end }}
+  {{- end }}
+  sourceRepos:
+    {{- range $c.sourceRepos }}
+    - {{ . | quote }}
+    {{- end }}
+  destinations:
+    {{- range $c.namespaces }}
+    - name: "*"
+      server: "*"
+      namespace: {{ . | quote }}
+    {{- end }}
+  clusterResourceWhitelist:
+    {{- range $c.clusterResources }}
+    - group: {{ .group | quote }}
+      kind: {{ .kind }}
+    {{- end }}
+  roles:
+    {{- range $team, $t := $.Values.teams }}
+    {{- if hasKey $t.projects $project }}
+    {{- $level := index $t.projects $project }}
+    - name: {{ $team }}
+      description: {{ $team }} ({{ $level }})
+      groups:
+        {{- range $t.argocdGroups }}
+        - {{ . | quote }}
+        {{- end }}
+      policies:
+        {{- range index $.Values.teamLevels $level }}
+        - p, proj:{{ $project }}:{{ $team }}, {{ index . 0 }}, {{ index . 1 }}, {{ $project }}/*, allow
+        {{- end }}
+    {{- end }}
+    {{- end }}
+{{- end }}
+
+{{- range $system, $s := .Values.systems }}
+---
+# system project (systems.yaml): its own namespaces on the clusters of its platforms
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: {{ $system }}
+  namespace: argocd
+  annotations:
+    # removing it from the chart never deletes it; delete projects on purpose
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  description: Services of {{ $system }}
+  {{- if $.Values.syncWindows }}
+  syncWindows:
+    {{- range $.Values.syncWindows }}
+    - kind: {{ .kind }}
+      schedule: {{ .schedule | quote }}
+      duration: {{ .duration }}
+      timeZone: {{ .timeZone }}
+      applications: ["*"]
+      manualSync: {{ .manualSync }}
+    {{- end }}
+  {{- end }}
+  sourceRepos:
+    - {{ $.Values.repoURL | quote }}
+    - {{ $.Values.servicesRepoURL | quote }}
+    - {{ $.Values.ociRepo | quote }}
+  # its namespaces on the clusters of the platforms it runs on (by cluster name pattern)
+  destinations:
+    {{- range $platform := $s.platforms }}
+    {{- $p := index $.Values.platforms $platform }}
+    {{- range $ns, $_ := $s.namespaces }}
+    - name: {{ $p.clusterPattern | quote }}
+      namespace: {{ $ns }}
+    {{- end }}
+    {{- end }}
+  # no clusterResourceWhitelist: cluster-scoped resources (CRDs, ClusterRoles, webhooks,
+  # Namespaces) are refused
+  namespaceResourceBlacklist:
+    {{- range $.Values.projects.systemDeniedKinds }}
+    - group: {{ .group | quote }}
+      kind: {{ .kind }}
+    {{- end }}
+  # one role per team working on this system, from .Values.teams (level from .Values.teamLevels).
+  # Project roles only grant inside this project, so a team can't act on another project.
+  roles:
+    {{- range $team, $t := $.Values.teams }}
+    {{- if hasKey $t.projects $system }}
+    {{- $level := index $t.projects $system }}
+    - name: {{ $team }}
+      description: {{ $team }} ({{ $level }})
+      groups:
+        {{- range $t.argocdGroups }}
+        - {{ . | quote }}
+        {{- end }}
+      policies:
+        {{- range index $.Values.teamLevels $level }}
+        - p, proj:{{ $system }}:{{ $team }}, {{ index . 0 }}, {{ index . 1 }}, {{ $system }}/*, allow
+        {{- end }}
+    {{- end }}
+    {{- end }}
+{{- end }}

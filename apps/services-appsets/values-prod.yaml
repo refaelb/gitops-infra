@@ -1,0 +1,32 @@
+# Prod Argo CD: production only. Installed with values.yaml + this file
+# (apps/bootstrap/services-appsets-prod.yaml). Register only production clusters here.
+instance:
+  name: prod
+  environments: [production]
+
+customAppSets:
+  paths:
+    - apps/custom-appsets/common
+    - apps/custom-appsets/prod
+
+# Optional: no syncs (automatic or by teams) during these windows; admins can still sync
+# manually because manualSync: true. Applies to every project on this instance, infra included.
+syncWindows: []
+#  - kind: deny
+#    schedule: "0 12 * * 5"        # Friday 12:00
+#    duration: 44h                 # until Sunday 08:00
+#    timeZone: Asia/Jerusalem
+#    manualSync: true
+
+# Optional: stricter team levels in production. Overlays replace each list as a whole.
+# teamLevels:
+#   developer:                     # see and sync, no actions
+#     - [applications, get]
+#     - [applications, sync]
+#     - [logs, get]
+#   maintainer:                    # no exec into production pods
+#     - [applications, get]
+#     - [applications, sync]
+#     - [applications, action/*]
+#     - [applications, delete]
+#     - [logs, get]

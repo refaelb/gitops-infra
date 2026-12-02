@@ -1,0 +1,12 @@
+# Systems: the single definition of each system, its platforms and its namespaces.
+# From this file the chart generates the services ApplicationSets, the AppProjects and the namespaces.
+systems:
+  system-a:
+    platforms: [cloud]
+    namespaces:
+      namespace-a: {}
+      namespace-b: {}
+  system-b:
+    platforms: [on-prem]
+    namespaces:
+      namespace-c: {}

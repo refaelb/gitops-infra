@@ -1,0 +1,9 @@
+labels:
+  owner: cards
+serviceAccount:
+  create: true
+  name: app
+resourceQuota:
+  enabled: true
+  hard:
+    pods: "10"

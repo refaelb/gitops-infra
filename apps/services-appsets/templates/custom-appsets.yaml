@@ -1,0 +1,30 @@
+{{- if .Values.customAppSets.enabled }}
+---
+# Deploys the hand-written ApplicationSets in each customAppSets.paths folder (platform team only).
+# Each file is checked in CI (scripts/validate-services.py): fixed project that exists,
+# missingkey=error, preserveResourcesOnDeletion, no name clashes with generated ApplicationSets.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: custom-appsets
+  namespace: argocd
+  labels:
+    argocd-instance: {{ .Values.instance.name }}
+spec:
+  project: platform
+  destination:
+    name: in-cluster
+    namespace: argocd
+  sources:
+    {{- range .Values.customAppSets.paths }}
+    - repoURL: {{ $.Values.repoURL }}
+      targetRevision: {{ $.Values.valuesRevision }}
+      path: {{ . }}
+      directory:
+        recurse: false
+    {{- end }}
+  syncPolicy:
+    automated:
+      prune: false      # removing a file doesn't delete its ApplicationSet; delete it on purpose
+      selfHeal: true
+{{- end }}

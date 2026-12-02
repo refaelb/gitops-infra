@@ -1,0 +1,33 @@
+# Teams x projects: Argo CD project roles. Example groups.
+platformTeam:
+  argocdGroups: [platform-team]
+  gitOwners: ["@refaelb"]
+
+teamLevels:
+  viewer:
+    - [applications, get]
+    - [logs, get]
+  developer:
+    - [applications, get]
+    - [applications, sync]
+    - [applications, action/*]
+    - [logs, get]
+  maintainer:
+    - [applications, get]
+    - [applications, sync]
+    - [applications, action/*]
+    - [applications, delete]
+    - [logs, get]
+    - [exec, create]
+
+teams:
+  payments:
+    argocdGroups: [payments-developers]
+    gitOwners: ["@refaelb"]
+    projects:
+      system-a: maintainer
+  cards:
+    argocdGroups: [cards-developers]
+    gitOwners: ["@refaelb"]
+    projects:
+      system-b: developer

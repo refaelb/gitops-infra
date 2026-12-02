@@ -1,0 +1,4 @@
+apiVersion: v2
+name: namespace
+description: A namespace and the objects applications ride on (service account, quota)
+version: 0.1.0

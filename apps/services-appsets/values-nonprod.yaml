@@ -1,0 +1,10 @@
+# Nonprod Argo CD: dev, qa, staging. Installed with values.yaml + this file
+# (apps/bootstrap/services-appsets-nonprod.yaml). Register only nonprod clusters here.
+instance:
+  name: nonprod
+  environments: [dev, qa, staging]
+
+customAppSets:
+  paths:
+    - apps/custom-appsets/common
+    - apps/custom-appsets/nonprod

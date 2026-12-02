@@ -1,0 +1,3 @@
+resourceQuota:
+  hard:
+    pods: "30"

@@ -1,0 +1,156 @@
+# Platform settings. Installed together with systems.yaml, teams.yaml and
+# values-<instance>.yaml (apps/bootstrap/). Validated by values.schema.json on every render.
+
+# infra repo: charts, namespaces, the appsets chart itself
+repoURL: https://github.com/refaelb/gitops-infra.git
+# services repo: services/<platform>/<system>/<service>
+servicesRepoURL: https://github.com/refaelb/gitops-services.git
+# revision of in-repo charts (templates-charts) in the infra repo
+chartRevision: HEAD
+
+# Which Argo CD instance this install is for (set in values-<instance>.yaml). Only these
+# environments get generated, so an instance can't deploy outside them even if a cluster
+# from another environment is registered with it.
+instance:
+  name: all
+  environments: [dev, qa, staging, production]
+
+# Revision the generators read app.yaml files and custom ApplicationSets from. Always the
+# tip of the main branch: what's deployed is decided by revisions in app.yaml (promotion).
+valuesRevision: HEAD
+
+# Charts. app.yaml "chart:" picks the source:
+#   chart: microservice                    -> in-repo chart at <gitChartsPath>/microservice,
+#                                             at the same revision as the values (see revisions)
+#   chart: {name: microservice, version: "3.4.1"}
+#                                          -> OCI chart from ociRepo (or chart.repo), version
+#                                             pinned in app.yaml (chart.versions.<env> overrides)
+gitChartsPath: templates-charts
+# Helm OCI registry, without oci://. Needs an Argo CD repo secret with type: helm, enableOCI: "true".
+ociRepo: nexus.example.com/helm-oci
+
+# Deletion safety: removing an app.yaml, or an env from its list, never deletes workloads.
+# applicationsSync needs the policy override enabled on the ApplicationSet controller
+# (applicationsetcontroller.enable.policy.override: "true" in argocd-cmd-params-cm).
+preserveResourcesOnDeletion: true
+applicationsSync: create-update
+
+# Sync retries for every generated Application (namespaces, services, layers).
+# Argo CD doesn't order Applications against each other: an Application whose namespace or
+# CRD comes from another Application fails its first syncs. limit: -1 keeps retrying, with
+# the backoff capped at maxDuration, so it converges on its own once that dependency exists
+# (a finite limit leaves it failed until the next commit or a manual sync).
+syncRetry:
+  limit: -1
+  refresh: true             # a retry picks up a newer commit (a fix) instead of retrying the old one
+  backoff:
+    duration: 15s
+    factor: 2
+    maxDuration: 5m
+
+# Break-glass annotation (docs/break-glass.md): set to "true" on an Application to stop its
+# ApplicationSet from reverting manual syncPolicy changes (e.g. turning auto-sync off).
+breakGlassAnnotation: gitops/break-glass
+
+# Clusters are discovered, not listed: an Argo CD cluster secret with labels
+#   platform: <cloud|on-prem>   env: <dev|qa|staging|production>
+# receives every namespace, service and layer item that targets that platform + env.
+# Clusters without both labels (including in-cluster) receive nothing.
+platforms:
+  cloud:
+    clusterPattern: "cloud-*"     # cluster names on this platform; system projects allow only these
+  on-prem:
+    clusterPattern: "onprem-*"
+
+# Environments and their rollout defaults.
+#   revision:    git revision of values files and in-repo charts for items that don't pin one
+#   requirePin:  every item deployed here must pin its revision in app.yaml (revisions.<env>);
+#                a merge to main then changes nothing here until a promotion MR bumps the pin
+#   autoSync:    with pins, auto-sync is the deploy: merging the promotion MR rolls it out
+environments:
+  dev:
+    revision: HEAD
+    requirePin: false
+    autoSync: true
+  qa:
+    revision: HEAD
+    requirePin: false
+    autoSync: true
+  staging:
+    revision: HEAD
+    requirePin: false
+    autoSync: true
+  production:
+    revision: HEAD          # only used by namespaces (platform-owned); services and layers pin
+    requirePin: true
+    autoSync: true
+
+# Per-cluster overrides of revision/autoSync, by cluster name.
+clusterOverrides: {}
+#  cloud-production-b:
+#    autoSync: false        # e.g. hold the second production cluster while the first bakes
+
+# Namespaces (defined per system in systems.yaml) are deployed by one ApplicationSet with
+# this chart to every cluster of the system's platforms. Values per namespace (optional):
+# namespaces/<system>/<namespace>/values.yaml, environments/<env>/values.yaml, <cluster>.yaml
+namespaces:
+  chart: namespace          # in-repo chart under gitChartsPath
+  path: namespaces
+
+# Layers: a folder of <name>/app.yaml becomes one ApplicationSet (same app.yaml format, own
+# project and sync settings). To add one: an entry here, a project for it, and the folder.
+layers:
+  infra:
+    enabled: false
+    path: infra
+    project: platform                # cluster-scoped resources allowed
+    namePrefix: infra                # Applications: <namePrefix>-<name>-<cluster>
+    allowCrds: true                  # may use crds/
+    syncOptions:
+      - CreateNamespace=true             # the tool owns its namespace
+      - ServerSideApply=true             # large CRDs exceed the client-side apply annotation limit
+      - SkipDryRunOnMissingResource=true # CRs whose CRD is created in the same sync
+      - PruneLast=true
+  third-party:
+    enabled: false                   # example: vendor software that teams run
+    path: third-party
+    project: third-party             # projects.custom.third-party
+    namePrefix: tp
+    allowCrds: false
+    syncOptions:
+      - CreateNamespace=true
+      - PruneLast=true
+
+# Hand-written ApplicationSets for anything that doesn't fit a layer. Platform team only.
+customAppSets:
+  enabled: false
+  paths:
+    - apps/custom-appsets/common     # overlays replace this list: common + apps/custom-appsets/<instance>
+
+# Sync windows added to every AppProject this instance renders (usually prod only).
+syncWindows: []
+
+# AppProjects other than systems (systems.yaml) :
+#   platform: any cluster, any namespace, cluster-scoped resources
+#   custom:   projects for layers / custom ApplicationSets; teams get roles on them like systems
+projects:
+  platform:
+    description: Platform team - infra, namespaces, custom ApplicationSets
+    sourceRepos:
+      - https://github.com/refaelb/gitops-infra.git
+      - https://github.com/refaelb/gitops-services.git
+      - nexus.example.com/helm-oci
+      - https://nexus.example.com/repository/helm-proxy/   # proxy for upstream Helm repos
+  custom:
+    third-party:
+      description: Vendor software run by teams
+      sourceRepos:
+        - https://github.com/refaelb/gitops-infra.git
+        - https://github.com/refaelb/gitops-services.git
+        - https://nexus.example.com/repository/helm-proxy/
+      namespaces: ["vendor-*"]          # on every cluster; globs allowed
+      clusterResources: []              # cluster-scoped kinds allowed
+  # namespace-scoped kinds services may not manage (the namespace chart owns them)
+  systemDeniedKinds:
+    - { group: "", kind: ResourceQuota }
+    - { group: "", kind: LimitRange }

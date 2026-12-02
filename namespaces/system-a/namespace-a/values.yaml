@@ -1,0 +1,10 @@
+# namespace-a: settings for every platform and environment
+labels:
+  owner: payments
+serviceAccount:
+  create: true
+  name: app
+resourceQuota:
+  enabled: true
+  hard:
+    pods: "10"
