@@ -1,5 +1,7 @@
-{{- /* one ApplicationSet per tier (nonprod, prod); platform and system come from the path */}}
-{{- range $tier, $tierEnvs := .Values.tiers }}
+{{- /* one ApplicationSet per platform x system x tier: <platform>-<system>-<tier> */}}
+{{- range $system, $s := .Values.systems }}
+{{- range $platform := $s.platforms }}
+{{- range $tier, $tierEnvs := $.Values.tiers }}
 {{- $tenvs := list }}
 {{- range $tierEnvs }}{{- if has . $.Values.instance.environments }}{{- $tenvs = append $tenvs . }}{{- end }}{{- end }}
 {{- if $tenvs }}
@@ -7,7 +9,7 @@
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
 metadata:
-  name: {{ $tier }}
+  name: {{ $platform }}-{{ $system }}-{{ $tier }}
   namespace: argocd
   annotations:
     # removing it from the chart never deletes it (or, through it, Applications)
@@ -29,18 +31,18 @@ spec:
   generators:
     - matrix:
         generators:
-          # every service of every system and platform: services/<platform>/<system>/<service>/base/app.yaml
+          # every service of this system on this platform: services/<platform>/<system>/<service>/base/app.yaml
           - git:
               repoURL: {{ $.Values.servicesRepoURL }}
               revision: {{ $.Values.valuesRevision }}
               files:
-                - path: services/*/*/*/base/app.yaml
-          # every cluster labelled with the service's platform whose env label is in the service's
+                - path: services/{{ $platform }}/{{ $system }}/*/base/app.yaml
+          # every cluster labelled platform={{ $platform }} whose env label is in the service's
           # app.yaml environments (environments it doesn't list become "none", which no cluster has)
           - clusters:
               selector:
                 matchLabels:
-                  platform: {{`'{{ index .path.segments 1 }}'`}}
+                  platform: {{ $platform }}
                 matchExpressions:
                   - key: env
                     operator: In
@@ -54,7 +56,7 @@ spec:
       # the Application is named <service>-<env> (unique while a service has one cluster per environment)
       name: {{`'{{ index .path.segments 3 | lower }}-{{ index .metadata.labels "env" }}'`}}
       labels:
-        platform: {{`'{{ index .path.segments 1 }}'`}}
+        platform: {{ $platform }}
         tier: {{ $tier }}
         system: {{`'{{ index .path.segments 2 }}'`}}
         service: {{`'{{ index .path.segments 3 | lower }}'`}}
@@ -117,7 +119,7 @@ spec:
             ignoreMissingValueFiles: true
             valueFiles:
               # every service of this system on this platform, for this tier
-              - '$values/services/{{`{{ index .path.segments 1 }}`}}/{{`{{ index .path.segments 2 }}`}}/global-{{ $tier }}.yaml'
+              - '$values/services/{{ $platform }}/{{ $system }}/global-{{ $tier }}.yaml'
               - '$values/{{`{{ .path.path }}`}}/values.yaml'
               - '$values/{{`{{ $svc }}`}}/environments/{{`{{ $env }}`}}/values.yaml'
               - '$values/{{`{{ $svc }}`}}/environments/{{`{{ $env }}`}}/{{`{{ .name }}`}}.yaml'
@@ -131,5 +133,7 @@ spec:
           prune: true
           selfHeal: true
       {{`{{- end }}`}}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
