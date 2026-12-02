@@ -15,7 +15,7 @@ spec:
   sourceRepos:
     - https://github.com/refaelb/gitops-infra.git
   destinations:
-    - name: in-cluster
+    - server: https://kubernetes.default.svc   # the local cluster is registered as cloud-dev in this demo
       namespace: argocd
   namespaceResourceWhitelist:
     - { group: argoproj.io, kind: AppProject }
@@ -30,7 +30,7 @@ metadata:
 spec:
   project: bootstrap
   destination:
-    name: in-cluster
+    server: https://kubernetes.default.svc
     namespace: argocd
   source:
     repoURL: https://github.com/refaelb/gitops-infra.git
