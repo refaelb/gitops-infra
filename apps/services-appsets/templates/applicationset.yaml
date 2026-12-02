@@ -50,7 +50,9 @@ spec:
   template:
     metadata:
       # segments: 0=services 1=<platform> 2=<system> 3=<service>
-      name: {{`'{{ index .path.segments 2 }}-{{ index .path.segments 3 | lower }}-{{ .name }}'`}}
+      # the Application is named after the service only (names are unique per Argo CD instance,
+      # so a service deployed to two clusters of one instance needs a different scheme)
+      name: {{`'{{ index .path.segments 3 | lower }}'`}}
       labels:
         platform: {{ $platform }}
         system: {{`'{{ index .path.segments 2 }}'`}}
