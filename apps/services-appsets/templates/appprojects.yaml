@@ -10,6 +10,8 @@ metadata:
   annotations:
     # removing it from the chart never deletes it; delete projects on purpose
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    # AppProjects first: an ApplicationSet created in the same sync fails validation if its project does not exist yet
+    argocd.argoproj.io/sync-wave: "-1"
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
@@ -47,6 +49,8 @@ metadata:
   annotations:
     # removing it from the chart never deletes it; delete projects on purpose
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    # AppProjects first: an ApplicationSet created in the same sync fails validation if its project does not exist yet
+    argocd.argoproj.io/sync-wave: "-1"
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
@@ -106,6 +110,8 @@ metadata:
   annotations:
     # removing it from the chart never deletes it; delete projects on purpose
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    # AppProjects first: an ApplicationSet created in the same sync fails validation if its project does not exist yet
+    argocd.argoproj.io/sync-wave: "-1"
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
